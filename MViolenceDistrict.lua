@@ -103,7 +103,9 @@ function parryTuning.Key()
     return if key and key ~= 0 then key else nil
 end
 function parryTuning.Active()
-    return parryTuning.Key() == nil or parryTuning.KeyOn
+    if parryTuning.Key() == nil then return true end
+    if parryTuning.Hold then return parryTuning.WasDown end
+    return parryTuning.KeyOn
 end
 function parryTuning.Poll()
     if moonwalk.Window and moonwalk.Window.Listening then return end
@@ -2924,7 +2926,10 @@ if UILib then
     local parrying = mainTab:section("React parry")
     parrying:toggle({Name = "React parry", Flag = "vd_parry", Default = bAutoParry, Callback = Bool(function(v) bAutoParry = v end)})
     parrying:toggle({Name = "Visualize react parry", Flag = "vd_parry_range", Default = bShowParryRange, Callback = Bool(function(v) bShowParryRange = v end)})
-    parrying:keybind({Name = "React parry key (toggle, optional)", Flag = "vd_parry_kb", Default = 0})
+    parrying:keybind({Name = "React parry key (optional)", Flag = "vd_parry_kb", Default = 0})
+    parrying:dropdown({Name = "React parry key mode", Flag = "vd_parry_kb_mode", Values = {"Toggle", "Hold"}, Default = "Toggle", Callback = function(v)
+        parryTuning.Hold = v == "Hold"
+    end})
     parrying:slider({Name = "Killer prediction (s)", Flag = "vd_parry_predict", Min = 0, Max = .5, Float = true, Default = parryTuning.Prediction, Callback = function(v)
         parryTuning.Prediction = math.clamp(tonumber(v) or .1, 0, .5)
     end})
