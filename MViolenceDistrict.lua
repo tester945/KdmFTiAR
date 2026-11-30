@@ -12,15 +12,15 @@ local bGeneratorESP = true
 local bPalletESP = true
 local bWindowESP = true
 local bAutoSkillCheck = true
-local bAutoParry = true
+local bAutoParry = false
 local bShowParryRange = true
-local bDaggerTrajectory = true
+local bDaggerTrajectory = false
 local daggerColor = Color3.fromRGB(170, 120, 255)
 local daggerEndColor = Color3.fromRGB(255, 80, 80)
 local bTrapESP = true
 local bZombieESP = true
 local bAutoPallet = false
-local bAutoCrouch = true
+local bAutoCrouch = false
 local bInfoHud = true
 local bKickedColor = true
 local bHighlightFill = true
@@ -72,7 +72,7 @@ local trackAnimationOffset = tonumber(O.AnimationTrack and O.AnimationTrack.Anim
 local animationIdOffset = tonumber(O.Misc and O.Misc.AnimationId)
 local childrenStartOffset = tonumber(O.Instance and O.Instance.ChildrenStart)
 local childrenEndOffset = tonumber(O.Instance and O.Instance.ChildrenEnd)
-local nameOffset = tonumber(O.Instance and O.Instance.Name)
+local nameOffset = 0x68
 local primitiveOffset = tonumber(O.BasePart and O.BasePart.Primitive)
 local primitivePositionOffset = tonumber(O.Primitive and O.Primitive.Position)
 local memoryReady = childrenStartOffset and childrenEndOffset and nameOffset and primitiveOffset and primitivePositionOffset and true or false
@@ -303,10 +303,12 @@ allDrawings[#allDrawings + 1] = parry.Dot
 local world ={NextRefresh = 0, NextKillerType = 0, KillerType = "", VeilAim = {Enabled = false, Fov = 30, Speed = 1, XSize = 7, XColor = Color3.fromRGB(255, 60, 60)}}
 
 local function ReadStdString(address)
+    local size = memory_read("uintptr_t", address + 0x10)
     local capacity = memory_read("uintptr_t", address + 0x18)
-    local text = if capacity and capacity >= 16 then memory_read("uintptr_t", address) else address
+    if not size or not capacity or size <= 0 or size > 256 or capacity < size then return "" end
+    local text = if capacity >= 16 then memory_read("uintptr_t", address) else address
     local raw = if Valid(text) then memory_read("string", text) else nil
-    return if type(raw) == "string" then raw else ""
+    return if type(raw) == "string" then string.sub(raw, 1, size) else ""
 end
 
 local function MemoryChildren(address)
@@ -347,16 +349,8 @@ if memoryReady then
         return true
     end
     if not NameOffsetWorks(nameOffset) then
-        local found
-        for offset = 0, 0x200, 8 do
-            if NameOffsetWorks(offset) then
-                found = offset
-                break
-            end
-        end
-        if not found then print(string.format("[MatchaVD] Instance.Name offset 0x%X is wrong and no other offset matched, memory scans off", nameOffset)) end
-        nameOffset = found
-        memoryReady = found ~= nil
+        print(string.format("[MatchaVD] Instance.Name offset 0x%X is wrong, memory scans off (update nameOffset)", nameOffset))
+        memoryReady = false
     end
 end
 
@@ -1130,7 +1124,7 @@ local function UpdateParry(now)
             table.remove(history, 1)
         end
     end
-    ScanKillerTracks(now)
+    if bAutoParry or bAutoCrouch then ScanKillerTracks(now) else parry.Killer.Tracks = nil end
     if parry.Attack and now > parry.Attack.Ends then parry.Attack = nil end
     if parry.Crouch and now > parry.Crouch.Ends then parry.Crouch = nil end
     if bAutoParry and parry.HasDagger and parryTuning.Active() then CheckAttack(now) end
@@ -2915,7 +2909,7 @@ if UILib then
     local main = mainTab:section("Main")
     main:toggle({Name = "Auto skill check", Flag = "vd_skill", Default = bAutoSkillCheck, Callback = Bool(function(v) bAutoSkillCheck = v end)})
     main:toggle({Name = "Auto drop pallet on killer", Flag = "vd_auto_pallet", Default = bAutoPallet, Callback = Bool(function(v) bAutoPallet = v end)})
-    main:toggle({Name = "Auto crouch (against Abysswalker)", Flag = "vd_crouch", Default = bAutoCrouch, Callback = Bool(function(v) bAutoCrouch = v end)})
+    main:toggle({Name = "Auto crouch (against Abysswalker)", Flag = "vd_crouch2", Default = bAutoCrouch, Callback = Bool(function(v) bAutoCrouch = v end)})
     main:toggle({Name = "Moonwalk", Flag = "vd_moonwalk", Default = moonwalk.Enabled, Callback = Bool(function(v) moonwalk.Enabled = v end)})
     main:dropdown({Name = "Moonwalk mode", Flag = "vd_moonwalk_mode", Values = {"Blatant", "Legit"}, Default = "Blatant", Callback = function(v)
         moonwalk.Mode = if v == "Legit" then "Legit" else "Blatant"
@@ -2924,7 +2918,7 @@ if UILib then
     main:toggle({Name = "Hide flashlight blind", Flag = "vd_blind", Default = world.Blind.Enabled, Callback = Bool(function(v) world.Blind.Enabled = v end)})
 
     local parrying = mainTab:section("React parry")
-    parrying:toggle({Name = "React parry", Flag = "vd_parry", Default = bAutoParry, Callback = Bool(function(v) bAutoParry = v end)})
+    parrying:toggle({Name = "React parry", Flag = "vd_parry2", Default = bAutoParry, Callback = Bool(function(v) bAutoParry = v end)})
     parrying:toggle({Name = "Visualize react parry", Flag = "vd_parry_range", Default = bShowParryRange, Callback = Bool(function(v) bShowParryRange = v end)})
     parrying:keybind({Name = "React parry key (optional)", Flag = "vd_parry_kb", Default = 0})
     parrying:dropdown({Name = "React parry key mode", Flag = "vd_parry_kb_mode", Values = {"Toggle", "Hold"}, Default = "Toggle", Callback = function(v)
@@ -2970,7 +2964,7 @@ if UILib then
     esp:toggle({Name = "Bear trap ESP", Flag = "vd_trap", Default = bTrapESP, Callback = Bool(function(v) bTrapESP = v end)})
     esp:toggle({Name = "Cure zombie skeleton ESP", Flag = "vd_zombie", Default = bZombieESP, Callback = Bool(function(v) bZombieESP = v end)})
     esp:toggle({Name = "Pumpkin ESP", Flag = "vd_pumpkin", Default = bPumpkinESP, Callback = Bool(function(v) bPumpkinESP = v end)})
-    esp:toggle({Name = "Veil dagger trajectory", Flag = "vd_dagger", Default = bDaggerTrajectory, Callback = Bool(function(v) bDaggerTrajectory = v end)})
+    esp:toggle({Name = "Veil dagger trajectory", Flag = "vd_dagger2", Default = bDaggerTrajectory, Callback = Bool(function(v) bDaggerTrajectory = v end)})
     esp:toggle({Name = "Info HUD", Flag = "vd_hud", Default = bInfoHud, Callback = Bool(function(v) bInfoHud = v end)})
 
     local highlighting = visualTab:section("Highlighting")
