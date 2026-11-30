@@ -2528,7 +2528,7 @@ AddJob("Skill check", true, function()
         else
             local now = tick()
             if now >= nextFind and (lastNeedle == 0 or not (check and line and goal)) then
-                nextFind = now + 1
+                nextFind = now + .1
                 Find()
             end
             if check and line and goal and not guiRotationOffset then
@@ -2563,7 +2563,7 @@ AddJob("Skill check", true, function()
                 end
             end
             stats.Skill += 1
-            Sleep(if lastNeedle == 0 then .05 else 1 / 60)
+            Sleep(1 / 60)
         end
     end
 end)
