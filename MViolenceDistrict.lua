@@ -53,15 +53,38 @@ local RunService = game:GetService("RunService")
 local HttpService = game:GetService("HttpService")
 
 local function FetchOffsets()
-    local urls = {"https://offsets.imtheo.lol/" .. tostring(getrbxversion()) .. "/offsets.json", "https://offsets.imtheo.lol/offsets.json"}
-    for _, url in urls do
-        local body = httpget(url)
-        if type(body) == "string" and string.sub(body, 1, 1) == "{" then
-            local decoded = HttpService:JSONDecode(body)
-            if type(decoded) == "table" and type(decoded.Offsets) == "table" then return decoded.Offsets end
-        end
+    local builtInOffsets = {
+        Version = "version-52ce6b53b208434f",
+        Offsets = {
+            AnimationTrack = {Animation = 160},
+            Animator = {ActiveAnimations = 2368},
+            BasePart = {Primitive = 376},
+            GuiObject = {Visible = 837},
+            Humanoid = {AutoRotate = 461},
+            Instance = {ChildrenEnd = 8, ChildrenStart = 112},
+            Misc = {AnimationId = 168},
+            Primitive = {Position = 212, Rotation = 176},
+        },
+    }
+    local version = tostring(getrbxversion())
+    if version == builtInOffsets.Version then return builtInOffsets.Offsets end
+    local cacheFile = "vd_offsets.json"
+    local function Decode(body)
+        if type(body) ~= "string" or string.sub(body, 1, 1) ~= "{" then return nil end
+        local decoded = HttpService:JSONDecode(body)
+        if type(decoded) ~= "table" or decoded["Roblox Version"] ~= version or type(decoded.Offsets) ~= "table" then return nil end
+        return decoded.Offsets
     end
-    print("[MatchaVD] couldn't load offsets, auto parry off")
+    local cached = isfile(cacheFile) and Decode(readfile(cacheFile))
+    if cached then return cached end
+    print("[MatchaVD] downloading offsets for " .. version .. ", this can take 20 seconds")
+    local body = httpget("https://servyy.pages.dev/" .. version .. "/offsets.json")
+    local offsets = Decode(body)
+    if offsets then
+        writefile(cacheFile, body)
+        return offsets
+    end
+    print("[MatchaVD] couldn't load offsets for " .. version .. ", auto parry off")
     return {}
 end
 
@@ -422,12 +445,12 @@ end
 
 local trackers = {
     Generators = {Names = generatorFolders, Child = "Generator", Read = ReadGenerator, Entries = {}, Extra = "Tiles"},
-    Pallets = {Names = palletFolders, Child = "Newpallet", Read = ReadPallet, Entries = {}},
+    Pallets = {Names = palletFolders, Child = "Newpallet", Read = ReadPallet, Entries = {}, Extra = "Tiles", Models = true},
 }
 
 local function ResetTracker(tracker)
     tracker.Folder, tracker.Parent, tracker.Name, tracker.Address = nil, nil, nil, nil
-    tracker.Entries, tracker.Complete, tracker.NextSearch = {}, false, 0
+    tracker.Entries, tracker.Complete, tracker.NextSearch, tracker.LastCount = {}, false, 0, nil
 end
 
 local function FindFolder(map, tracker)
@@ -465,6 +488,21 @@ local function ReadEntries(tracker)
             if child.Name == tracker.Child then children[#children + 1] = child end
         end
     end
+    if tracker.Models and tracker.Map then
+        for index, model in tracker.Map:GetChildren() do
+            if index % 50 == 0 then Yield() end
+            local name = model.Name
+            if name == tracker.Child then
+                children[#children + 1] = model
+            elseif name == "Model" and model:FindFirstChild(tracker.Child) then
+                for _, child in model:GetChildren() do
+                    if child.Name == tracker.Child then children[#children + 1] = child end
+                end
+            end
+        end
+    end
+    if #children ~= tracker.LastCount then complete = false end
+    tracker.LastCount = #children
     for index, child in children do
         if index % 16 == 0 then Yield() end
         local address = child.Address
@@ -1686,6 +1724,7 @@ do
 
     UpdateZombiePositions = function()
         for _, zombie in zombies do
+            if zombie.Dead then continue end
             local parts = zombie.Parts
             local head = PartAxes(parts.Head)
             local torso, torsoUp, torsoRight = PartAxes(parts.Torso)
@@ -1713,7 +1752,7 @@ do
     end
 
     AddJob("Map entities", false, function()
-        local known, firstSeen = {}, {}
+        local known, firstSeen, recheck, folderNames = {}, {}, {}, {}
         local mapAddress
         local reads = 0
         local function Budget(count)
@@ -1733,12 +1772,12 @@ do
                 Sleep(.5)
             else
                 if world.MapAddress ~= mapAddress then
-                    mapAddress, known, firstSeen, traps, zombies = world.MapAddress, {}, {}, {}, {}
+                    mapAddress, known, firstSeen, recheck, folderNames, traps, zombies = world.MapAddress, {}, {}, {}, {}, {}, {}
                 end
                 local now = tick()
                 local children = MemoryChildren(mapAddress) or {}
                 Budget(#children)
-                local seen = {}
+                local seen, parentNames = {}, {}
                 local index = 1
                 while index <= #children and index <= 20000 do
                     local child = children[index]
@@ -1746,11 +1785,11 @@ do
                     if not Running() or world.MapAddress ~= mapAddress then break end
                     if seen[child] then continue end
                     seen[child] = true
-                    if known[child] == nil then
+                    if known[child] == nil or (known[child] == "Dormant" and now >= recheck[child]) then
                         local name = MemoryName(child)
                         Budget(4)
                         if string.match(name, "^%d+$") then
-                            known[child] = "Folder"
+                            known[child], folderNames[child] = "Folder", name
                         elseif name == "BearTrap" then
                             local cube = MemoryChildNames(child).Cube
                             local position = cube and MemoryPosition(cube)
@@ -1768,8 +1807,10 @@ do
                             elseif names.Humanoid and names.HumanoidRootPart and names.RagdollConstraints then
                                 local parts = {}
                                 for _, limb in limbs do parts[limb] = names[limb] end
-                                zombies[child] = {Parts = parts}
+                                zombies[child] = {Parts = parts, Folder = parentNames[child]}
                                 known[child] = "Zombie"
+                            elseif names.Humanoid and names.HumanoidRootPart and now - firstSeen[child] > classifyWindow then
+                                known[child], recheck[child] = "Dormant", now + 1
                             elseif now - firstSeen[child] > classifyWindow then
                                 known[child] = false
                             end
@@ -1780,12 +1821,37 @@ do
                     if known[child] == "Folder" then
                         local nested = MemoryChildren(child) or {}
                         Budget(#nested)
-                        for _, grandchild in nested do children[#children + 1] = grandchild end
+                        for _, grandchild in nested do
+                            children[#children + 1] = grandchild
+                            parentNames[grandchild] = folderNames[child]
+                        end
                     end
                 end
                 for child in known do
                     if not seen[child] then
-                        known[child], firstSeen[child], traps[child], zombies[child] = nil, nil, nil, nil
+                        known[child], firstSeen[child], recheck[child], folderNames[child], traps[child], zombies[child] = nil, nil, nil, nil, nil, nil
+                    end
+                end
+                local mapInstance
+                for address, zombie in zombies do
+                    if not Running() or world.MapAddress ~= mapAddress then break end
+                    if not zombie.Instance and now >= (zombie.NextResolve or 0) then
+                        zombie.NextResolve = now + 3
+                        mapInstance = mapInstance or workspace:FindFirstChild("Map")
+                        if mapInstance and mapInstance.Address == mapAddress then
+                            local parent = if zombie.Folder then mapInstance:FindFirstChild(zombie.Folder) else mapInstance
+                            for _, model in parent and parent:GetChildren() or {} do
+                                if model.Address == address then
+                                    zombie.Instance = model
+                                    break
+                                end
+                            end
+                        end
+                        Yield()
+                    end
+                    if zombie.Instance then
+                        local ragdolled = zombie.Instance:GetAttribute("Ragdolled")
+                        zombie.Dead = ragdolled == true or ragdolled == "true"
                     end
                 end
                 Sleep(1)
@@ -1800,6 +1866,7 @@ do
             if x then DrawText(x, y, "Bear Trap", trapColor) end
         end
         for _, zombie in zombies do
+            if zombie.Dead then continue end
             for _, bone in zombie.Bones or {} do
                 local a, b = bone[1], bone[2]
                 local ax, ay = Project(a.X, a.Y, a.Z)
