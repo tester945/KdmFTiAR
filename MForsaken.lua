@@ -8,7 +8,7 @@ local outlineOpacity = .7
 local fillOpacity = .18
 local loopInterval = 1 / 60
 local watchInterval = .1
-local flags = {ESP = true, Highlight = true, Text = true, Timer = false, Show = {}}
+local flags = {ESP = true, Highlight = true, Text = true, Timer = false, Show = {gift = true}}
 
 local c = {
     danger = Color3.fromRGB(224, 17, 95),
@@ -19,6 +19,7 @@ local c = {
     rare = Color3.fromRGB(155, 17, 30),
     gear = Color3.fromRGB(112, 128, 144),
     medkit = Color3.fromRGB(255, 29, 141),
+    gift = Color3.fromRGB(70, 220, 110),
     trap = Color3.fromRGB(179, 27, 27),
     azure = Color3.fromRGB(127, 0, 255),
     yellow = Color3.fromRGB(241, 195, 56),
@@ -56,17 +57,17 @@ local names = {
         Puddle = "slightdanger", FakeGenerator = "neutral", TaphTripwire = "trap", SubspaceTripmine = "danger", BuildermanDispenser = "slightdanger",
         BuildermanSentry = "trap", ["007n7"] = "neutral", Pizza = "slightdanger", GraffitiCL = "slightdanger", CrystalProjectile = "danger",
         Medkit = "medkit", BloxyCola = "cola", SprayBottle = "cola", Ghostburger = "rare", Epicsauce = "rare", WitchesBrew = "rare",
-        Slateskin = "rare", Fruit = "rare", Gear = "gear",
+        Slateskin = "rare", Fruit = "rare", Gear = "gear", Gift = "gift",
     },
     Display = {
         BuildermanDispenser = "Builderman Dispenser", BuildermanSentry = "Builderman Sentry", ["007n7"] = "007n7 Clone", Pizza = "Elliot Pizza",
         GraffitiCL = "Vee Graffiti", TaphTripwire = "Taph Tripwire", SubspaceTripmine = "Taph Mine", Shadow = "Digital Footprint",
         VineModel = "Azure Vine", GroundBulbModel = "Azure Bulb", GroundBulb = "Azure Bulb", MisterBeast = "Golem", ["1x1x1x1Zombie"] = "Zombie",
         FakeGenerator = "Fake Gen", Azure = "Azure", Noli = "Fake Noli", Medkit = "Medkit", BloxyCola = "Cola", SprayBottle = "Spray Bottle",
-        Ghostburger = "Ghostburger", Epicsauce = "Epicsauce", WitchesBrew = "Witches Brew", Slateskin = "Slateskin", Point = "Graffiti", Gear = "Gear",
+        Ghostburger = "Ghostburger", Epicsauce = "Epicsauce", WitchesBrew = "Witches Brew", Slateskin = "Slateskin", Point = "Graffiti", Gear = "Gear", Gift = "Gift",
     },
     MapItems = {FakeGenerator = true, BloxyCola = true, Medkit = true, Ghostburger = true, Epicsauce = true, WitchesBrew = true, Slateskin = true},
-    MapFolders = {BottleSpawns = "SprayBottle", Graffiti = "Point", GearsTest = "Gear", OrangeFruits = "Fruit"},
+    MapFolders = {BottleSpawns = "SprayBottle", Graffiti = "Point", GearsTest = "Gear", OrangeFruits = "Fruit", CHRISTMAS_GIFTS_SPAWNERS = "Gift"},
     Dropped = {BloxyCola = true, Medkit = true, Ghostburger = true, Epicsauce = true, WitchesBrew = true, Slateskin = true, SprayBottle = true, Gear = true, Fruit = true},
     Puzzles = {LockServerMinigame = "Padlock", GearServerMinigame = "Gears", FlowServerMinigame = "Flow wires", ConnectServerMinigame = "Wire connect"},
     Body = {"Head", "Torso", "Right Arm", "Right Leg", "Left Arm", "Left Leg"},
@@ -80,22 +81,41 @@ local Players = game:GetService("Players")
 local LocalPlayer = Players.LocalPlayer
 
 local function FetchOffsets()
-    local urls = {"https://offsets.imtheo.lol/" .. tostring(getrbxversion()) .. "/offsets.json", "https://offsets.imtheo.lol/offsets.json"}
-    for _, url in urls do
-        local body = httpget(url)
-        if type(body) == "string" and string.sub(body, 1, 1) == "{" then
-            local decoded = HttpService:JSONDecode(body)
-            if type(decoded) == "table" and type(decoded.Offsets) == "table" then return decoded.Offsets end
-        end
+    local builtInOffsets = {
+        Versions = {["version-dad5a61e875c45b3"] = true, ["version-52ce6b53b208434f"] = true},
+        Offsets = {
+            BasePart = {Primitive = 376},
+            Instance = {ChildrenEnd = 8, ChildrenStart = 112},
+            Primitive = {Position = 212, Rotation = 176},
+            ProximityPrompt = {Enabled = 318},
+        },
+    }
+    local version = tostring(getrbxversion())
+    if builtInOffsets.Versions[version] then return builtInOffsets.Offsets end
+    local cacheFile = "forsaken_offsets.json"
+    local function Decode(body)
+        if type(body) ~= "string" or string.sub(body, 1, 1) ~= "{" then return nil end
+        local decoded = HttpService:JSONDecode(body)
+        if type(decoded) ~= "table" or decoded["Roblox Version"] ~= version or type(decoded.Offsets) ~= "table" then return nil end
+        return decoded.Offsets
     end
-    print("[MatchaForsaken] couldn't load offsets, using GetChildren only")
+    local cached = isfile(cacheFile) and Decode(readfile(cacheFile))
+    if cached then return cached end
+    print("[MatchaForsaken] downloading offsets for " .. version .. ", this can take 20 seconds")
+    local body = httpget("https://servyy.pages.dev/" .. version .. "/offsets.json")
+    local offsets = Decode(body)
+    if offsets then
+        writefile(cacheFile, body)
+        return offsets
+    end
+    print("[MatchaForsaken] couldn't load offsets for " .. version .. ", using GetChildren only")
     return {}
 end
 
 local O = FetchOffsets()
 local childrenStartOffset = tonumber(O.Instance and O.Instance.ChildrenStart)
 local childrenEndOffset = tonumber(O.Instance and O.Instance.ChildrenEnd)
-local nameOffset = tonumber(O.Instance and O.Instance.Name)
+local nameOffset = 0x68
 local promptEnabledOffset = tonumber(O.ProximityPrompt and O.ProximityPrompt.Enabled)
 local memoryReady = childrenStartOffset and childrenEndOffset and nameOffset and true or false
 
@@ -766,7 +786,7 @@ local function CheckItem(entry, now)
         entry.Visible = false
         return
     end
-    if entry.Name == "Point" then
+    if entry.Name == "Point" or entry.Name == "Gift" then
         entry.Prompt = entry.Prompt or entry.Instance:FindFirstChild("ProximityPrompt")
         if not entry.Prompt or (promptEnabledOffset and memory_read("byte", entry.Prompt.Address + promptEnabledOffset) == 0) then
             entry.Visible = false
@@ -1607,12 +1627,16 @@ do
     end)
 
     block.KeyActive = function()
-        local keybind = block.Keybind
-        if not keybind then return true end
-        local ok, key = pcall(keybind.GetKey, keybind)
-        if not ok or not key or key == 0 then return true end
-        local active, enabled = pcall(keybind.IsEnabled, keybind)
-        return active and enabled == true
+        local window = block.Window
+        local key = window and window:get("fs_block_kb") or 0
+        if key == 0 then return true end
+        local down = window:keyHeld("fs_block_kb")
+        if not window.Listening then
+            if down and not block.WasDown then block.KeyOn = not block.KeyOn end
+            block.WasDown = down
+        end
+        if block.KeyHold then return down end
+        return block.KeyOn == true
     end
 
     AddJob("Auto block", true, function()
@@ -2027,6 +2051,7 @@ do
             end
         end
     end
+    corrupt.ReleaseKeys = SetKeys
 
     local function AngleBetween(from, to)
         return (to - from + math.pi) % (2 * math.pi) - math.pi
@@ -3173,131 +3198,32 @@ AddJob("Round timer", false, function()
     end
 end)
 
-if type(UI) == "table" and type(UI.AddTab) == "function" then
-    local tabName = "Forsaken"
-    local defaults = {
-        fs_esp = flags.ESP,
-        fs_highlight = flags.Highlight,
-        fs_text = flags.Text,
-        fs_paths = true,
-        fs_paths_local = true,
-        fs_timer = true,
-        fs_block = false,
-        fs_block_mode = 2,
-        fs_block_delay = block.Delay,
-        fs_block_show = block.Show,
-        fs_safe_sprint = true,
-        fs_parry = true,
-        fs_parry_delay = .05,
-        fs_parry_angle = 0,
-        fs_parry_immune = false,
-        fs_chance = true,
-        fs_corrupt = corrupt.Enabled,
-        fs_corrupt_mode = 0,
-        fs_reach = reach.Enabled,
-        fs_reach_mode = 0,
-        fs_reach_forward = reach.Forward,
-        fs_sreach = reach.SurvivorEnabled,
-        fs_sreach_mode = 0,
-        fs_sreach_forward = reach.SurvivorForward,
-    }
-    local apply = {
-        fs_esp = function(v) flags.ESP = v == true end,
-        fs_highlight = function(v) flags.Highlight = v == true end,
-        fs_text = function(v) flags.Text = v == true end,
-        fs_paths = function(v) paths.Enabled = v == true end,
-        fs_paths_local = function(v) paths.ShowLocal = v == true end,
-        fs_timer = function(v) flags.Timer = v == true end,
-        fs_block = function(v) block.Toggled = v == true end,
-        fs_block_mode = function(v)
-            local mode = if type(v) == "string" then v else block.Modes[(tonumber(v) or 2) + 1]
-            if block.Profiles[mode] then block.Mode = mode end
-        end,
-        fs_block_delay = function(v) block.Delay = math.clamp(tonumber(v) or 0, 0, .5) end,
-        fs_block_show = function(v) block.Show = v == true end,
-        fs_safe_sprint = function(v) block.SafeSprint = v == true end,
-        fs_parry = function(v) block.Parry = v == true end,
-        fs_parry_delay = function(v) block.ParryDelay = math.clamp(tonumber(v) or 0, 0, .6) end,
-        fs_parry_angle = function(v) block.ParryAngle = math.clamp(tonumber(v) or 0, 0, 90) end,
-        fs_parry_immune = function(v) block.ParryImmune = v == true end,
-        fs_chance = function(v) block.Chance = v == true end,
-        fs_corrupt = function(v) corrupt.Enabled = v == true end,
-        fs_corrupt_mode = function(v)
-            local mode = if type(v) == "string" then v else corrupt.Modes[(tonumber(v) or 0) + 1]
-            if table.find(corrupt.Modes, mode) then corrupt.Mode = mode end
-        end,
-        fs_reach = function(v) reach.Enabled = v == true end,
-        fs_reach_mode = function(v)
-            local mode = if type(v) == "string" then v else reach.Modes[(tonumber(v) or 0) + 1]
-            if table.find(reach.Modes, mode) then reach.Mode = mode end
-        end,
-        fs_reach_forward = function(v) reach.Forward = math.clamp(tonumber(v) or 8, 2, 14) end,
-        fs_sreach = function(v) reach.SurvivorEnabled = v == true end,
-        fs_sreach_mode = function(v)
-            local mode = if type(v) == "string" then v else reach.Modes[(tonumber(v) or 0) + 1]
-            if table.find(reach.Modes, mode) then reach.SurvivorMode = mode end
-        end,
-        fs_sreach_forward = function(v) reach.SurvivorForward = math.clamp(tonumber(v) or 8, 2, 14) end,
-    }
-    local colours = {
-        fs_col_autoblock = function(colour) c.autoblock = colour end,
-        fs_col_autoblockattack = function(colour) c.autoblockattack = colour end,
-    }
-    for _, category in categories do
-        local key = category[1]
-        defaults["fs_show_" .. key] = true
-        apply["fs_show_" .. key] = function(v) flags.Show[key] = v == true end
-        colours["fs_col_" .. key] = function(colour) c[key] = colour end
+local function Unload()
+    _G.MatchaForsakenRunId = nil
+    if _G.MatchaForsakenConnection then
+        _G.MatchaForsakenConnection:Disconnect()
+        _G.MatchaForsakenConnection = nil
+    end
+    for _, object in allDrawings do object:Remove() end
+    _G.MatchaForsakenDrawings = nil
+    corrupt.ReleaseKeys()
+    if block.ParryKey then keyrelease(block.ParryKey) end
+    print("[MatchaForsaken] unloaded")
+end
+
+local uiSource = httpget("https://raw.githubusercontent.com/tester945/KdmFTiAR/refs/heads/main/UIlib.lua")
+if uiSource ~= "" then loadstring(uiSource)() end
+if not _G.MatchaUILib and isfile("MatchaUI.lua") then loadstring(readfile("MatchaUI.lua"))() end
+local UILib = _G.MatchaUILib
+if UILib then
+    local window = UILib.new({Title = "Andris", Subtitle = "Forsaken", Version = "2.0", Folder = "AndrisMatchaForsaken", Footer = "Matcha", BlockInput = true})
+    block.Window = window
+    window.OnUnload = function()
+        if Running() then Unload() end
     end
 
-    local function AsColour(value)
-        if typeof(value) == "Color3" then return value end
-        if type(value) == "table" then
-            if type(value.R) == "number" then return Color3.new(value.R, value.G, value.B) end
-            if type(value[1]) == "number" then return Color3.fromRGB(value[1], value[2], value[3]) end
-        end
-        return nil
-    end
-
-    local widgetErrors, reported = {}, {}
-
-    local function Widget(section, method, key, ...)
-        local fn = section and section[method]
-        if type(fn) ~= "function" then
-            widgetErrors[key] = widgetErrors[key] or (method .. " is not a function on the section")
-            return nil
-        end
-        local ok, result = pcall(fn, section, ...)
-        if not ok then widgetErrors[key] = widgetErrors[key] or tostring(result) end
-        return result
-    end
-
-    local function Section(tab, name, side)
-        local ok, section = pcall(tab.Section, tab, name, side)
-        if not ok then
-            widgetErrors[name] = widgetErrors[name] or tostring(section)
-            return nil
-        end
-        return section
-    end
-
-    local function Toggle(section, id, label)
-        Widget(section, "Toggle", id, id, label, defaults[id])
-    end
-
-    local function Picker(section, id, colour)
-        Widget(section, "ColorPicker", id, id, colour.R, colour.G, colour.B, 1, function(value)
-            local picked = AsColour(value)
-            if picked then colours[id](picked) end
-        end)
-    end
-
-    local function Picker2(section, id1, colour1, id2, colour2)
-        Widget(section, "ColorPicker2", id1, id1, {colour1.R, colour1.G, colour1.B, 1}, id2, {colour2.R, colour2.G, colour2.B, 1}, function(first, _, second)
-            local picked1, picked2 = AsColour(first), AsColour(second)
-            if picked1 then colours[id1](picked1) end
-            if picked2 then colours[id2](picked2) end
-        end)
+    local function Bool(setter)
+        return function(v) setter(v == true) end
     end
 
     local function SetPrivacy(fields)
@@ -3310,93 +3236,86 @@ if type(UI) == "table" and type(UI.AddTab) == "function" then
         end
     end
 
-    local function BuildTab(tab)
-        local survivor = Section(tab, "Survivor", "Left")
-        Toggle(survivor, "fs_block", "Auto block (Guest 1337)")
-        local keybind = Widget(survivor, "Keybind", "fs_block_kb", "fs_block_kb", 0, "toggle")
-        if type(keybind) == "table" or type(keybind) == "userdata" then
-            block.Keybind = keybind
-            pcall(keybind.AddToHotkey, keybind, "Auto block", "fs_block")
-        end
-        Widget(survivor, "Combo", "fs_block_mode", "fs_block_mode", "Auto block mode", block.Modes, defaults.fs_block_mode)
-        Widget(survivor, "SliderFloat", "fs_block_delay", "fs_block_delay", "Auto block delay (s)", 0, .5, defaults.fs_block_delay, "%.2f")
-        Toggle(survivor, "fs_block_show", "Show auto block range")
-        Picker2(survivor, "fs_col_autoblock", c.autoblock, "fs_col_autoblockattack", c.autoblockattack)
-        Toggle(survivor, "fs_safe_sprint", "Safe sprint (stop before 0 stamina)")
-        Toggle(survivor, "fs_parry", "Guest 1337 auto parry")
-        Widget(survivor, "SliderFloat", "fs_parry_delay", "fs_parry_delay", "Auto parry delay (s)", 0, .6, defaults.fs_parry_delay, "%.2f")
-        Widget(survivor, "SliderInt", "fs_parry_angle", "fs_parry_angle", "Auto parry upwards angle (fling killer, blatant)", 0, 90, defaults.fs_parry_angle)
-        Toggle(survivor, "fs_parry_immune", "Parry when the killer is stun immune")
-        Toggle(survivor, "fs_chance", "Chance aimbot")
+    local mainTab = window:tab("Main")
+    local blocking = mainTab:section("Auto block")
+    blocking:toggle({Name = "Auto block (Guest 1337)", Flag = "fs_block", Default = false, Callback = Bool(function(v) block.Toggled = v end)})
+    blocking:keybind({Name = "Auto block key (optional)", Flag = "fs_block_kb", Default = 0, Callback = function(v)
+        block.KeyOn, block.WasDown = false, v ~= 0
+    end})
+    blocking:dropdown({Name = "Auto block key mode", Flag = "fs_block_kb_mode", Values = {"Toggle", "Hold"}, Default = "Toggle", Callback = function(v)
+        block.KeyHold = v == "Hold"
+    end})
+    blocking:dropdown({Name = "Auto block mode", Flag = "fs_block_mode", Values = block.Modes, Default = block.Modes[3], Callback = function(v)
+        if block.Profiles[v] then block.Mode = v end
+    end})
+    blocking:slider({Name = "Auto block delay (s)", Flag = "fs_block_delay", Min = 0, Max = .5, Float = true, Default = block.Delay, Callback = function(v)
+        block.Delay = math.clamp(tonumber(v) or 0, 0, .5)
+    end})
+    blocking:toggle({Name = "Show auto block range", Flag = "fs_block_show", Default = block.Show, Callback = Bool(function(v) block.Show = v end)})
 
-        local attackReach = Section(tab, "Attack reach (BLATANT)", "Left")
-        Toggle(attackReach, "fs_sreach", "Survivor attack reach")
-        Widget(attackReach, "Combo", "fs_sreach_mode", "fs_sreach_mode", "Survivor attack reach mode", reach.Modes, defaults.fs_sreach_mode)
-        Widget(attackReach, "SliderInt", "fs_sreach_forward", "fs_sreach_forward", "Survivor forward distance", 2, 14, defaults.fs_sreach_forward)
-        Toggle(attackReach, "fs_reach", "Killer attack reach")
-        Widget(attackReach, "Combo", "fs_reach_mode", "fs_reach_mode", "Killer attack reach mode", reach.Modes, defaults.fs_reach_mode)
-        Widget(attackReach, "SliderInt", "fs_reach_forward", "fs_reach_forward", "Killer forward distance", 2, 14, defaults.fs_reach_forward)
+    local survivor = mainTab:section("Survivor")
+    survivor:toggle({Name = "Safe sprint (stop before 0 stamina)", Flag = "fs_safe_sprint", Default = true, Callback = Bool(function(v) block.SafeSprint = v end)})
+    survivor:toggle({Name = "Guest 1337 auto parry", Flag = "fs_parry", Default = true, Callback = Bool(function(v) block.Parry = v end)})
+    survivor:slider({Name = "Auto parry delay (s)", Flag = "fs_parry_delay", Min = 0, Max = .6, Float = true, Default = .05, Callback = function(v)
+        block.ParryDelay = math.clamp(tonumber(v) or 0, 0, .6)
+    end})
+    survivor:slider({Name = "Auto parry upwards angle (fling killer, blatant)", Flag = "fs_parry_angle", Min = 0, Max = 90, Default = 0, Callback = function(v)
+        block.ParryAngle = math.clamp(tonumber(v) or 0, 0, 90)
+    end})
+    survivor:toggle({Name = "Parry when the killer is stun immune", Flag = "fs_parry_immune", Default = false, Callback = Bool(function(v) block.ParryImmune = v end)})
+    survivor:toggle({Name = "Chance aimbot", Flag = "fs_chance", Default = true, Callback = Bool(function(v) block.Chance = v end)})
 
-        local killerSection = Section(tab, "Killer", "Right")
-        Toggle(killerSection, "fs_corrupt", "John Doe corrupt energy aimbot")
-        Widget(killerSection, "Combo", "fs_corrupt_mode", "fs_corrupt_mode", "Corrupt energy aimbot mode", corrupt.Modes, defaults.fs_corrupt_mode)
+    local killerSection = mainTab:section("Killer")
+    killerSection:toggle({Name = "John Doe corrupt energy aimbot", Flag = "fs_corrupt", Default = corrupt.Enabled, Callback = Bool(function(v) corrupt.Enabled = v end)})
+    killerSection:dropdown({Name = "Corrupt energy aimbot mode", Flag = "fs_corrupt_mode", Values = corrupt.Modes, Default = corrupt.Modes[1], Callback = function(v)
+        if table.find(corrupt.Modes, v) then corrupt.Mode = v end
+    end})
 
-        local other = Section(tab, "Other", "Left")
-        Toggle(other, "fs_timer", "Show round timer on bloodhunt")
-        Widget(other, "Button", "fs_unhide_playtime", "Unhide playtime of all players", function()
-            SetPrivacy({"HidePlaytime"})
-        end)
-        Widget(other, "Button", "fs_unhide_wins", "Unhide killer and survivor wins", function()
-            SetPrivacy({"HideKillerWins", "HideSurvivorWins"})
-        end)
+    local attackReach = mainTab:section("Attack reach")
+    attackReach:toggle({Name = "Survivor attack reach (blatant)", Flag = "fs_sreach", Default = reach.SurvivorEnabled, Callback = Bool(function(v) reach.SurvivorEnabled = v end)})
+    attackReach:dropdown({Name = "Survivor attack reach mode", Flag = "fs_sreach_mode", Values = reach.Modes, Default = reach.Modes[1], Callback = function(v)
+        if table.find(reach.Modes, v) then reach.SurvivorMode = v end
+    end})
+    attackReach:slider({Name = "Survivor forward distance", Flag = "fs_sreach_forward", Min = 2, Max = 14, Default = reach.SurvivorForward, Callback = function(v)
+        reach.SurvivorForward = math.clamp(tonumber(v) or 8, 2, 14)
+    end})
+    attackReach:toggle({Name = "Killer attack reach (blatant)", Flag = "fs_reach", Default = reach.Enabled, Callback = Bool(function(v) reach.Enabled = v end)})
+    attackReach:dropdown({Name = "Killer attack reach mode", Flag = "fs_reach_mode", Values = reach.Modes, Default = reach.Modes[1], Callback = function(v)
+        if table.find(reach.Modes, v) then reach.Mode = v end
+    end})
+    attackReach:slider({Name = "Killer forward distance", Flag = "fs_reach_forward", Min = 2, Max = 14, Default = reach.Forward, Callback = function(v)
+        reach.Forward = math.clamp(tonumber(v) or 8, 2, 14)
+    end})
 
-        local esp = Section(tab, "ESP", "Right")
-        Toggle(esp, "fs_esp", "Enable ESP")
-        Toggle(esp, "fs_highlight", "Highlight part")
-        Toggle(esp, "fs_text", "Show object name")
-        Toggle(esp, "fs_paths", "Show attack path")
-        Toggle(esp, "fs_paths_local", "Show path when you're killer")
-        for _, category in categories do
-            local key = category[1]
-            Toggle(esp, "fs_show_" .. key, category[2])
-            Picker(esp, "fs_col_" .. key, c[key])
-        end
+    local other = mainTab:section("Other")
+    other:toggle({Name = "Show round timer on bloodhunt", Flag = "fs_timer", Default = true, Callback = Bool(function(v) flags.Timer = v end)})
+    other:button({Name = "Unhide playtime of all players", Callback = function() SetPrivacy({"HidePlaytime"}) end})
+    other:button({Name = "Unhide killer and survivor wins", Callback = function() SetPrivacy({"HideKillerWins", "HideSurvivorWins"}) end})
+
+    local visualTab = window:tab("Visual")
+    local esp = visualTab:section("ESP")
+    esp:toggle({Name = "Enable ESP", Flag = "fs_esp", Default = flags.ESP, Callback = Bool(function(v) flags.ESP = v end)})
+    esp:toggle({Name = "Highlight part", Flag = "fs_highlight", Default = flags.Highlight, Callback = Bool(function(v) flags.Highlight = v end)})
+    esp:toggle({Name = "Show object name", Flag = "fs_text", Default = flags.Text, Callback = Bool(function(v) flags.Text = v end)})
+    esp:toggle({Name = "Show attack path", Flag = "fs_paths", Default = true, Callback = Bool(function(v) paths.Enabled = v end)})
+    esp:toggle({Name = "Show path when you're killer", Flag = "fs_paths_local", Default = true, Callback = Bool(function(v) paths.ShowLocal = v end)})
+
+    esp:toggle({Name = "Gift ESP", Flag = "fs_show_gift", Default = true, Callback = Bool(function(v) flags.Show.gift = v end)})
+    esp:color({Name = "Gift color", Flag = "fs_col_gift", Default = c.gift, Callback = function(colour) c.gift = colour end})
+
+    local objects = visualTab:section("Objects")
+    local colors = visualTab:section("Colors")
+    for _, category in categories do
+        local key, name = category[1], category[2]
+        objects:toggle({Name = name, Flag = "fs_show_" .. key, Default = true, Callback = Bool(function(v) flags.Show[key] = v end)})
+        colors:color({Name = name, Flag = "fs_col_" .. key, Default = c[key], Callback = function(colour) c[key] = colour end})
     end
+    blocking:color({Name = "Auto block range color", Flag = "fs_col_autoblock", Default = c.autoblock, Callback = function(colour) c.autoblock = colour end})
+    blocking:color({Name = "Auto block range color (attacking)", Flag = "fs_col_autoblockattack", Default = c.autoblockattack, Callback = function(colour) c.autoblockattack = colour end})
 
-    pcall(UI.RemoveTab, tabName)
-    UI.AddTab(tabName, BuildTab)
-
-    AddJob("Menu sync", false, function()
-        local last = {}
-        while Running() do
-            for key, err in widgetErrors do
-                if not reported[key] then
-                    reported[key] = true
-                    print("[MatchaForsaken] menu widget " .. key .. " failed: " .. err)
-                end
-            end
-            for id, set in apply do
-                local ok, value = pcall(UI.GetValue, id)
-                if not ok or value == nil then value = defaults[id] end
-                if last[id] ~= value then
-                    last[id] = value
-                    set(value)
-                end
-            end
-            for id, set in colours do
-                local ok, value = pcall(UI.GetValue, id)
-                local colour = ok and AsColour(value)
-                if colour then
-                    local key = string.format("%.3f %.3f %.3f", colour.R, colour.G, colour.B)
-                    if last[id] ~= key then
-                        last[id] = key
-                        set(colour)
-                    end
-                end
-            end
-            Sleep(.1)
-        end
-    end)
+    window:start()
+else
+    print("[MatchaForsaken] UI library failed to load, running without a menu")
 end
 
 _G.MatchaForsakenConnection = RunService.RenderStepped:Connect(function()
