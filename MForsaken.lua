@@ -138,7 +138,7 @@ local function Valid(pointer)
     return pointer ~= nil and pointer > 0x10000 and pointer < 0x7FFFFFFFFFFF
 end
 
-local scheduler = {Jobs = {}, Budget = .002, Tick = 1 / 60, Rotation = 0}
+local scheduler = {Jobs = {}, Budget = .002, Tick = 1 / 60, Next = 1}
 
 local function Sleep(seconds)
     local job = scheduler.Current
@@ -171,19 +171,20 @@ end
 
 task.spawn(function()
     while Running() do
-        local started = os.clock()
         local now = tick() + scheduler.Tick / 2
         local jobs = scheduler.Jobs
-        local count = #jobs
-        scheduler.Rotation += 1
+        local count, first = #jobs, scheduler.Next
         for _, job in jobs do
             if job.Critical and not job.Done and now >= job.WakeAt then ResumeJob(job, now) end
         end
-        for i = 1, count do
-            local job = jobs[(i + scheduler.Rotation) % count + 1]
+        local started = os.clock()
+        for i = 0, count - 1 do
+            local index = (first + i - 1) % count + 1
+            local job = jobs[index]
             if not job.Critical and not job.Done and now >= job.WakeAt then
                 if os.clock() - started > scheduler.Budget then break end
                 ResumeJob(job, now)
+                scheduler.Next = index % count + 1
             end
         end
         task.wait(scheduler.Tick)
@@ -727,7 +728,10 @@ local function NewEntry(item, source, now)
         entry.ColorKey = entry.Info.ColorKey
         entry.Text = entry.Info.Display
         if not names.PartClasses[item.Instance.ClassName] then entry.Humanoid = item.Instance:FindFirstChild("Humanoid") end
-        if entry.Humanoid then entry.Text = entry.Text or "Minion" end
+        if entry.Humanoid and not entry.Text then
+            entry.Text = "Minion"
+            entry.DecoyUntil = now + 2
+        end
         entry.Static = entry.Static and not entry.Humanoid
     end
     return entry
@@ -786,7 +790,15 @@ local function CheckItem(entry, now)
         entry.Visible = false
         return
     end
-    if entry.Name == "Point" or entry.Name == "Gift" then
+    if entry.Name == "Gift" then
+        entry.NextCheck = now + .1
+        local transparency = entry.Instance.Transparency
+        if not transparency or transparency > .99 then
+            entry.Visible = false
+            return
+        end
+    end
+    if entry.Name == "Point" then
         entry.Prompt = entry.Prompt or entry.Instance:FindFirstChild("ProximityPrompt")
         if not entry.Prompt or (promptEnabledOffset and memory_read("byte", entry.Prompt.Address + promptEnabledOffset) == 0) then
             entry.Visible = false
@@ -798,6 +810,13 @@ local function CheckItem(entry, now)
         if health == nil or health <= 0 then
             entry.Visible = false
             return
+        end
+        if entry.DecoyUntil then
+            if entry.Instance:GetAttribute("Team") == "Survivors" then
+                entry.Text, entry.ColorKey, entry.DecoyUntil = "Decoy Clone", "neutral", nil
+            elseif now > entry.DecoyUntil then
+                entry.DecoyUntil = nil
+            end
         end
     end
     if not entry.Parts or entry.Stale or (entry.Humanoid and now >= entry.NextParts) then
@@ -888,7 +907,17 @@ local function UpdateEntries(now)
         if now >= entry.NextCheck then
             if entry.Source == "generator" then CheckGenerator(entry, now) else CheckItem(entry, now) end
         end
-        if entry.Visible and entry.Parts and (not entry.Ready or (not entry.Static and now >= entry.NextPose)) then
+        if entry.Visible and entry.Parts and not entry.Ready then
+            entry.NextPose = now + entry.PoseInterval
+            ReadPose(entry)
+            if entry.Stale then entry.NextCheck = now end
+        end
+    end
+end
+
+local function UpdateMovingPoses(now)
+    for _, entry in entries do
+        if not entry.Static and entry.Visible and entry.Ready and entry.Parts and now >= entry.NextPose then
             entry.NextPose = now + entry.PoseInterval
             ReadPose(entry)
             if entry.Stale then entry.NextCheck = now end
@@ -3161,6 +3190,17 @@ AddJob("Main", false, function()
                 UpdateEntries(tick())
             end
             Sleep(loopInterval)
+        end
+    end
+end)
+
+AddJob("Moving poses", true, function()
+    while Running() do
+        if flags.ESP and isrbxactive() then
+            UpdateMovingPoses(tick())
+            Sleep(loopInterval)
+        else
+            Sleep(.25)
         end
     end
 end)
